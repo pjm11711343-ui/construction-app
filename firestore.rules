@@ -1,0 +1,63 @@
+// firestore.rules
+// Firebase Console → Firestore → 규칙 탭에 붙여넣기
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── 헬퍼 함수 ───────────────────────────────────
+    function isAuth() {
+      return request.auth != null;
+    }
+    function myProfile() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+    function isAdmin() {
+      return isAuth() && myProfile().role == 'admin';
+    }
+    function isManager() {
+      return isAuth() && myProfile().role in ['admin', 'manager'];
+    }
+    function hasSiteAccess(siteId) {
+      return isAdmin() ||
+             (isAuth() && siteId in myProfile().siteIds);
+    }
+
+    // ── 사용자 프로필 ─────────────────────────────
+    match /users/{uid} {
+      allow read:  if isAuth() && (request.auth.uid == uid || isAdmin());
+      allow create: if request.auth.uid == uid;
+      allow update: if isAdmin();
+    }
+
+    // ── 현장 ─────────────────────────────────────
+    match /sites/{siteId} {
+      allow read:   if hasSiteAccess(siteId);
+      allow create: if isAdmin();
+      allow update: if isAdmin() || (isManager() && hasSiteAccess(siteId));
+      allow delete: if isAdmin();
+    }
+
+    // ── 동 ───────────────────────────────────────
+    match /buildings/{buildingId} {
+      allow read:   if hasSiteAccess(resource.data.siteId);
+      allow write:  if isAdmin() || (isManager() && hasSiteAccess(resource.data.siteId));
+    }
+
+    // ── 공정 진행률 ───────────────────────────────
+    match /progress/{progressId} {
+      allow read:   if hasSiteAccess(resource.data.siteId);
+      allow write:  if isManager() && hasSiteAccess(resource.data.siteId);
+    }
+
+    // ── 공유 링크 ─────────────────────────────────
+    match /shareLinks/{linkId} {
+      // 공유 링크는 인증 없이도 읽기 가능 (URL 접근자)
+      allow read:   if true;
+      allow create: if isManager();
+      allow update: if isManager() && resource.data.createdBy == request.auth.uid;
+      allow delete: if isAdmin() ||
+                       (isManager() && resource.data.createdBy == request.auth.uid);
+    }
+  }
+}
